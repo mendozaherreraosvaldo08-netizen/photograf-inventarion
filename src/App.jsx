@@ -5,6 +5,7 @@ import qrcodeGenerator from "qrcode-generator";
 import { doc, onSnapshot, runTransaction, setDoc, collection, getDocs, query, orderBy, limit } from "firebase/firestore";
 import { getToken, onMessage } from "firebase/messaging";
 import { db, messaging, VAPID_KEY } from "./firebase";
+import { tomarPaseDeLaDireccion, sesionGuardada, borrarSesion, irAEntrar, verificarConPortal, esDueno, puedeAbrirAdmin, sucursalDeCuenta } from "./sesionPortal";
 import {
   Home,
   Camera,
@@ -1976,6 +1977,26 @@ function UserPicker({ empleados, onSelect, onAdminMode }) {
 /* =========================================================================
    PANTALLA: Panel de Administrador — agregar/quitar empleados y ver actividad
    ========================================================================= */
+/* El panel se abre con la cuenta de Photograf: solo dueño o gerente (ya no hay contraseña de admin). */
+function AdminPorCuenta({ cuenta, onSuccess, onCancel }) {
+  const puede = puedeAbrirAdmin(cuenta);
+  useEffect(() => { if (puede) onSuccess(); }, [puede]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (puede) return null;
+  return (
+    <div style={{ padding: 20, minHeight: "100vh", background: "transparent" }}>
+      <SectionHeader title="Panel de Administrador" onBack={onCancel} />
+      <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 24, padding: 20, marginTop: 8, boxShadow: SOMBRA_TARJETA, maxWidth: 480 }}>
+        <div style={{ width: 52, height: 52, borderRadius: 17, background: C.ink + "14", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>
+          <Shield size={25} color={C.ink} />
+        </div>
+        <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: "-0.02em", color: C.foreground }}>Solo para dueño y gerentes</div>
+        <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>Tu cuenta no puede abrir el panel. Si lo necesitas, pídele a Osvaldo que te cambie el rol en el portal del equipo.</div>
+        <PrimaryButton onClick={onCancel}>Volver</PrimaryButton>
+      </div>
+    </div>
+  );
+}
+
 function AdminGate({ config, onSuccess, onCancel }) {
   const [pass, setPass] = useState("");
   const [error, setError] = useState("");
@@ -3860,9 +3881,8 @@ function AdminAjustes({ config, setConfig, allData, setAllData, empleados, setEm
      existe — solo agrega. */
   const crearSucursalNueva = () => {
     const nombre = (nuevaSuc.nombre || "").trim();
-    const password = (nuevaSuc.password || "").trim();
-    if (!nombre || !password) {
-      mostrarToast("Escribe un nombre y una contraseña para la nueva sucursal");
+    if (!nombre) {
+      mostrarToast("Escribe el nombre de la nueva sucursal");
       return;
     }
     const id = slugSucursal(nombre, todasLasSucursales.map((s) => s.id));
@@ -3871,10 +3891,8 @@ function AdminAjustes({ config, setConfig, allData, setAllData, empleados, setEm
       ...c,
       sucursales: [...(c.sucursales || todasLasSucursales), { id, activa: true }],
       nombresSucursal: { ...c.nombresSucursal, [id]: nombre },
-      passwords: { ...c.passwords, [id]: password },
     }));
     setNombresSuc((n) => ({ ...n, [id]: nombre }));
-    setPw((p) => ({ ...p, [id]: password }));
     setNuevaSuc({ nombre: "", password: "" });
     mostrarToast(`Sucursal "${nombre}" creada ✓`);
   };
@@ -4058,28 +4076,18 @@ function AdminAjustes({ config, setConfig, allData, setAllData, empleados, setEm
           <div style={{ fontSize: 13.5, fontWeight: 700, color: C.foreground, marginBottom: 8 }}>Crear sucursal nueva</div>
           <FieldLabel>Nombre</FieldLabel>
           <TextInput value={nuevaSuc.nombre} onChange={(e) => setNuevaSuc({ ...nuevaSuc, nombre: e.target.value })} placeholder="Ej. Photograf CDMX" />
-          <FieldLabel>Contraseña de esa sucursal</FieldLabel>
-          <PasswordInput value={nuevaSuc.password} onChange={(e) => setNuevaSuc({ ...nuevaSuc, password: e.target.value })} placeholder="••••••••" />
-          <PrimaryButton onClick={crearSucursalNueva} color={C.secondary} disabled={!nuevaSuc.nombre.trim() || !nuevaSuc.password.trim()}>
+          <div style={{ fontSize: 12, color: C.muted, marginTop: 6 }}>Usa el mismo nombre que tiene la sucursal en el portal del equipo, para que cada quien entre a la suya.</div>
+          <PrimaryButton onClick={crearSucursalNueva} color={C.secondary} disabled={!nuevaSuc.nombre.trim()}>
             Crear sucursal
           </PrimaryButton>
         </div>
 
         <div style={{ height: 32 }} />
 
-        <div style={{ fontSize: 15, fontWeight: 700, color: C.foreground, marginBottom: 4 }}>Contraseñas</div>
+        <div style={{ fontSize: 15, fontWeight: 700, color: C.foreground, marginBottom: 4 }}>Quién entra</div>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>
-          Cámbialas cuando alguien deje de trabajar aquí. El cambio se aplica en todos los celulares al momento.
+          Ya no hay contraseñas de sucursal ni de administrador: cada quien entra con su cuenta de Photograf. Las cuentas, su sucursal y su rol se manejan en el portal del equipo → Equipo. Si alguien deja de trabajar aquí, quítale la cuenta allá y deja de entrar también al inventario.
         </div>
-        {todasLasSucursales.map((s) => (
-          <div key={s.id}>
-            <FieldLabel>{NOMBRES_SUCURSAL[s.id] || s.id}</FieldLabel>
-            <TextInput value={pw[s.id] || ""} onChange={(e) => setPw({ ...pw, [s.id]: e.target.value })} />
-          </div>
-        ))}
-        <FieldLabel>Administrador</FieldLabel>
-        <TextInput value={pw.admin} onChange={(e) => setPw({ ...pw, admin: e.target.value })} />
-        <PrimaryButton onClick={guardarPasswords}>Guardar contraseñas</PrimaryButton>
 
         <div style={{ height: 32 }} />
 
@@ -4632,7 +4640,7 @@ function AdminScreen({ empleados, setEmpleados, allData, setAllData, config, set
         <AdminMenuItem icon={Tag} label="Categorías" detalle="Renombra o junta categorías repetidas" color={C.secondary} onClick={() => setSeccion("categorias")} />
         <AdminMenuItem icon={Gauge} label="Mínimos de Panorámicas/Diplomas" detalle="Configura el límite de cada una, por sucursal" color={C.secondary} onClick={() => setSeccion("minimosBases")} />
         <AdminMenuItem icon={History} label="Historial de movimientos" detalle={`${nMovs} movimientos registrados`} color={C.muted} onClick={() => setSeccion("bitacora")} />
-        <AdminMenuItem icon={Sliders} label="Ajustes" detalle="Contraseñas, mínimos de stock y respaldos" color={C.muted} onClick={() => setSeccion("ajustes")} />
+        <AdminMenuItem icon={Sliders} label="Ajustes" detalle="Sucursales, mínimos de stock y respaldos" color={C.muted} onClick={() => setSeccion("ajustes")} />
 
         <button
           onClick={() => { exportarInventarioExcel(allData, config); mostrarToast("Excel descargado ✓"); }}
@@ -4748,7 +4756,11 @@ function AsistenciaScreen({ onBack }) {
   );
 }
 
-function SucursalSelector({ usuario, onCambiarUsuario, onUnlock, onOpenMiInventario, onOpenBuscar, config }) {
+function SucursalSelector({ cuenta, usuario, onCambiarUsuario, onUnlock, onOpenMiInventario, onOpenBuscar, config }) {
+  /* con la cuenta de Photograf ya no se pide contraseña: el dueño elige entre todas, los demás ven solo la suya */
+  const dueno = esDueno(cuenta);
+  const suya = dueno ? null : sucursalDeCuenta(cuenta, SUCURSALES, NOMBRES_SUCURSAL);
+  const visibles = dueno ? SUCURSALES : (suya ? [suya] : []);
   const [intento, setIntento] = useState(null);
   const [pass, setPass] = useState("");
   const [error, setError] = useState("");
@@ -4775,22 +4787,28 @@ function SucursalSelector({ usuario, onCambiarUsuario, onUnlock, onOpenMiInventa
     <div style={{ padding: 20, minHeight: "100vh", background: "transparent" }}>
       <MarcaPhotograf derecha={<PildoraUsuario usuario={usuario} onClick={onCambiarUsuario} />} />
       <div className="pf-heading" style={{ fontSize: 30, lineHeight: 1.1, color: C.foreground }}>{`Hola, ${String(usuario || "").trim().split(/\s+/)[0] || ""}`}</div>
-      <div style={{ fontSize: 14.5, color: C.muted, marginTop: 6, marginBottom: 22 }}>Elige una sucursal para entrar</div>
+      <div style={{ fontSize: 14.5, color: C.muted, marginTop: 6, marginBottom: 22 }}>{dueno ? "Elige una sucursal para entrar" : "Entra a trabajar en tu sucursal"}</div>
 
       <div className="pf-entrada-grid">
-        {SUCURSALES.map((s, i) => {
+        {!dueno && !suya && (
+          <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 22, padding: 16, boxShadow: SOMBRA_TARJETA, fontSize: 13.5, color: C.foreground }}>
+            <b>Tu cuenta no tiene una sucursal del inventario.</b>
+            <div style={{ color: C.muted, marginTop: 4 }}>{cuenta && cuenta.sucursal ? `En el portal tienes «${cuenta.sucursal}», que no está en el inventario. ` : ""}Pide al dueño que te asigne una sucursal en el portal del equipo.</div>
+          </div>
+        )}
+        {visibles.map((s, i) => {
           const tono = i % 2 === 0 ? C.primary : C.secondary;
           return (
-            <button key={s} className="pf-press" onClick={() => setIntento(s)} style={{ width: "100%", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 22, padding: 16, display: "flex", alignItems: "center", gap: 14, cursor: "pointer", boxShadow: SOMBRA_TARJETA, textAlign: "left" }}>
+            <button key={s} className="pf-press" onClick={() => onUnlock(s)} style={{ width: "100%", background: C.surface, border: `1px solid ${C.border}`, borderRadius: 22, padding: 16, display: "flex", alignItems: "center", gap: 14, cursor: "pointer", boxShadow: SOMBRA_TARJETA, textAlign: "left" }}>
               <div style={{ width: 50, height: 50, borderRadius: 16, background: tono + "1F", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                 <Warehouse size={24} color={tono} />
               </div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: "-0.01em", color: C.foreground }}>{NOMBRES_SUCURSAL[s]}</div>
-                <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>Requiere contraseña</div>
+                <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>{dueno ? "Entrar" : "Tu sucursal · entrar"}</div>
               </div>
               <div style={{ width: 34, height: 34, borderRadius: 999, background: C.ink, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <Lock size={15} color={textoContraste(C.ink)} />
+                <ChevronRight size={16} color={textoContraste(C.ink)} />
               </div>
             </button>
           );
@@ -4813,7 +4831,7 @@ function SucursalSelector({ usuario, onCambiarUsuario, onUnlock, onOpenMiInventa
           </button>
         ))}
       </div>
-      <div style={{ fontSize: 12, color: C.muted, marginTop: 14, textAlign: "center" }}>Todos pueden ver info general; entrar a trabajar en una sucursal requiere su contraseña.</div>
+      <div style={{ fontSize: 12, color: C.muted, marginTop: 14, textAlign: "center" }}>Entraste con tu cuenta de Photograf. Para cambiar de cuenta, toca tu nombre arriba.</div>
 
       {intento && (
         <Modal title={NOMBRES_SUCURSAL[intento]} onClose={() => { setIntento(null); setPass(""); setError(""); }}>
@@ -10855,7 +10873,28 @@ function BottomNav({ active, onChange, badge, onScan, sucursalNombre }) {
    ========================================================================= */
 
 export default function PhotografInventario() {
-  const [usuarioActual, setUsuarioActual] = useState(null);
+  /* Un solo inicio de sesión: la cuenta viene del portal (ver sesionPortal.js) */
+  const [cuenta, setCuenta] = useState(() => { tomarPaseDeLaDireccion(); return sesionGuardada(); });
+  const [usuarioActual, setUsuarioActual] = useState(() => (cuenta ? cuenta.nombre : null));
+  const cerrarSesionPortal = () => { borrarSesion(); irAEntrar(true); };
+  useEffect(() => {
+    if (!cuenta) { irAEntrar(false); return undefined; }
+    let vivo = true;
+    verificarConPortal(cuenta.pase).then((r) => {
+      if (!vivo) return;
+      if (r === "invalido") { borrarSesion(); irAEntrar(false); return; }
+      if (r && r.usuario) {
+        const u = r.usuario;
+        setCuenta((c) => ({ ...c, nombre: u.nombre || c.nombre, rol: u.rol || c.rol, sucursal: u.sucursal || c.sucursal }));
+        setUsuarioActual(u.nombre || cuenta.nombre);
+      }
+      /* "sin-conexion": se sigue con el pase guardado hasta que venza */
+    });
+    /* a las 12 horas el pase vence: vuelve a la pantalla de Photograf */
+    const t = setTimeout(() => { borrarSesion(); irAEntrar(false); }, Math.max(0, cuenta.exp * 1000 - Date.now()));
+    return () => { vivo = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cuenta && cuenta.pase]);
   const [empleados, setEmpleados] = useState(EMPLEADOS_INICIALES);
   const [allData, setAllData] = useState({ queretaro: generarDatosIniciales("queretaro"), salinas: generarDatosIniciales("salinas") });
   const [sucursalActiva, setSucursalActiva] = useState(null);
@@ -11628,6 +11667,16 @@ export default function PhotografInventario() {
     );
   };
 
+  if (!cuenta) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, padding: 24, textAlign: "center", fontFamily: 'Inter, -apple-system, "Segoe UI", Roboto, sans-serif' }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: C.foreground }}>Entrando con tu cuenta de Photograf…</div>
+        <div style={{ fontSize: 12.5, color: C.muted, maxWidth: 320 }}>Si no avanza, revisa tu internet: para entrar se necesita conexión.</div>
+        <button onClick={() => irAEntrar(false)} style={{ marginTop: 8, background: C.ink, color: "#fff", border: "none", borderRadius: 999, padding: "10px 22px", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Entrar</button>
+      </div>
+    );
+  }
+
   if (errorCargaInicial) {
     return (
       <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "transparent", fontFamily: '-apple-system, "Segoe UI", Roboto, sans-serif', padding: 24, textAlign: "center" }}>
@@ -11689,7 +11738,7 @@ export default function PhotografInventario() {
             onActivarNotificacionesAdmin={activarNotificacionesAdmin}
           />
         ) : (
-          <AdminGate config={config} onSuccess={entrarComoAdmin} onCancel={() => setMostrarAdmin(false)} />
+          <AdminPorCuenta cuenta={cuenta} onSuccess={entrarComoAdmin} onCancel={() => setMostrarAdmin(false)} />
         )}
       </div>
     );
@@ -11703,7 +11752,7 @@ export default function PhotografInventario() {
           usuario={usuarioActual}
           onAbrirInventario={() => setAppActiva("inventario")}
           onAbrirAsistencia={() => setAppActiva("asistencia")}
-          onCambiarUsuario={() => setUsuarioActual(null)}
+          onCambiarUsuario={cerrarSesionPortal}
         />
       </div>
     );
@@ -11757,7 +11806,7 @@ export default function PhotografInventario() {
     return (
       <div className="pf-shell" style={{ fontFamily: 'Inter, -apple-system, "Segoe UI", Roboto, sans-serif' }}>
         <GlobalStyles />
-        <SucursalSelector usuario={usuarioActual} onCambiarUsuario={() => setUsuarioActual(null)} onUnlock={(s) => { setSucursalActiva(s); setScreen("home"); }} onOpenMiInventario={() => setVistaExterna("miInventario")} onOpenBuscar={() => setVistaExterna("buscar")} config={config} />
+        <SucursalSelector cuenta={cuenta} usuario={usuarioActual} onCambiarUsuario={cerrarSesionPortal} onUnlock={(s) => { setSucursalActiva(s); setScreen("home"); }} onOpenMiInventario={() => setVistaExterna("miInventario")} onOpenBuscar={() => setVistaExterna("buscar")} config={config} />
       </div>
     );
   }
@@ -11794,7 +11843,7 @@ export default function PhotografInventario() {
     almacen: <AlmacenScreen data={data} setData={setData} bitacora={agregarBitacora} usuarioActual={usuarioActual} sucursal={sucursalActiva} mostrarToast={mostrarToast} onPedir={crearPedido} onIniciarTransferenciaBase={iniciarTransferenciaBase} />,
     materiales: <MaterialesScreen data={data} setData={setData} bitacora={agregarBitacora} usuarioActual={usuarioActual} mostrarToast={mostrarToast} config={config} onPedir={crearPedido} sucursal={sucursalActiva} onIniciarTransferenciaIndumentaria={iniciarTransferenciaIndumentaria} />,
     miInventario: <MiInventarioScreen allData={allData} usuarioActual={usuarioActual} />,
-    mas: <MasScreen data={data} setData={setData} bitacora={agregarBitacora} mostrarToast={mostrarToast} alertas={alertas} config={config} isDark={isDark} onToggleDark={toggleDark} onDeshacer={deshacer} puedeDeshacer={!!snapshot[sucursalActiva]} usuarioActual={usuarioActual} onCambiarUsuario={() => setUsuarioActual(null)} onAdminMode={() => setMostrarAdmin(true)} transferenciasPendientes={transferenciasPendientes} transferenciasBasesPendientes={transferenciasBasesPendientes} transferenciasIndumentariaPendientes={transferenciasIndumentariaPendientes} sucursalActiva={sucursalActiva} onConfirmarTransferencia={confirmarRecepcionTransferencia} onConfirmarTransferenciaBase={confirmarRecepcionTransferenciaBase} onConfirmarTransferenciaIndumentaria={confirmarRecepcionTransferenciaIndumentaria} onIniciarTransferenciaIndumentaria={iniciarTransferenciaIndumentaria} permisoNotificaciones={permisoNotificaciones} onActivarNotificaciones={activarNotificaciones} onVolverHub={() => { setAppActiva(null); setSucursalActiva(null); }} subInicial={subMasInicial} onSubConsumido={() => setSubMasInicial(null)} onIr={setScreen} />,
+    mas: <MasScreen data={data} setData={setData} bitacora={agregarBitacora} mostrarToast={mostrarToast} alertas={alertas} config={config} isDark={isDark} onToggleDark={toggleDark} onDeshacer={deshacer} puedeDeshacer={!!snapshot[sucursalActiva]} usuarioActual={usuarioActual} onCambiarUsuario={cerrarSesionPortal} onAdminMode={() => setMostrarAdmin(true)} transferenciasPendientes={transferenciasPendientes} transferenciasBasesPendientes={transferenciasBasesPendientes} transferenciasIndumentariaPendientes={transferenciasIndumentariaPendientes} sucursalActiva={sucursalActiva} onConfirmarTransferencia={confirmarRecepcionTransferencia} onConfirmarTransferenciaBase={confirmarRecepcionTransferenciaBase} onConfirmarTransferenciaIndumentaria={confirmarRecepcionTransferenciaIndumentaria} onIniciarTransferenciaIndumentaria={iniciarTransferenciaIndumentaria} permisoNotificaciones={permisoNotificaciones} onActivarNotificaciones={activarNotificaciones} onVolverHub={() => { setAppActiva(null); setSucursalActiva(null); }} subInicial={subMasInicial} onSubConsumido={() => setSubMasInicial(null)} onIr={setScreen} />,
   };
 
   return (
