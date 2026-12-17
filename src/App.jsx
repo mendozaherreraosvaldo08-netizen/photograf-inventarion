@@ -4660,7 +4660,7 @@ function AdminScreen({ empleados, setEmpleados, allData, setAllData, config, set
    PANTALLA: Selector de sucursal + contraseña
    ========================================================================= */
 
-const URL_ASISTENCIA = "https://asistencia-front-ee3eg87bc.vercel.app/";
+const URL_ASISTENCIA = "https://asistencia-front-six.vercel.app/";
 /* App del equipo (contratos y portal). Se abre en otra pestaña: no permite mostrarse dentro de otra página. */
 const URL_EMPLEADOS = "https://photograf-equipo.vercel.app/";
 const COLOR_EMPLEADOS = "#7C4DDB";
