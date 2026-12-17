@@ -5,7 +5,7 @@ import qrcodeGenerator from "qrcode-generator";
 import { doc, onSnapshot, runTransaction, setDoc, collection, getDocs, query, orderBy, limit } from "firebase/firestore";
 import { getToken, onMessage } from "firebase/messaging";
 import { db, messaging, VAPID_KEY } from "./firebase";
-import { tomarPaseDeLaDireccion, sesionGuardada, borrarSesion, irAEntrar, verificarConPortal, esDueno, puedeAbrirAdmin, sucursalDeCuenta } from "./sesionPortal";
+import { tomarPaseDeLaDireccion, sesionGuardada, borrarSesion, irAEntrar, verificarConPortal, esDueno, puedeAbrirAdmin, sucursalDeCuenta, sesionFirebase, entrarAFirebase, salirDeFirebase, uidFirebase } from "./sesionPortal";
 import {
   Home,
   Camera,
@@ -10876,13 +10876,31 @@ export default function PhotografInventario() {
   /* Un solo inicio de sesión: la cuenta viene del portal (ver sesionPortal.js) */
   const [cuenta, setCuenta] = useState(() => { tomarPaseDeLaDireccion(); return sesionGuardada(); });
   const [usuarioActual, setUsuarioActual] = useState(() => (cuenta ? cuenta.nombre : null));
-  const cerrarSesionPortal = () => { borrarSesion(); irAEntrar(true); };
+  const cerrarSesionPortal = () => { salirDeFirebase().finally(() => { borrarSesion(); irAEntrar(true); }); };
+  /* permiso de Firebase: "esperando" | "listo" | "sin-conexion". Sin él no se lee ni se guarda nada. */
+  const [fb, setFb] = useState("esperando");
+  useEffect(() => {
+    if (!cuenta) return undefined;
+    let vivo = true;
+    (async () => {
+      const actual = await sesionFirebase();
+      const mia = !!actual && !!cuenta.id && actual.uid === uidFirebase(cuenta.id);
+      if (mia && vivo) setFb("listo");
+      const r = await entrarAFirebase(cuenta.pase);
+      if (!vivo) return;
+      if (r === "ok") setFb("listo");
+      else if (r === "invalido") { await salirDeFirebase(); borrarSesion(); irAEntrar(false); }
+      else if (!mia) setFb("sin-conexion");
+    })();
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cuenta && cuenta.pase]);
   useEffect(() => {
     if (!cuenta) { irAEntrar(false); return undefined; }
     let vivo = true;
     verificarConPortal(cuenta.pase).then((r) => {
       if (!vivo) return;
-      if (r === "invalido") { borrarSesion(); irAEntrar(false); return; }
+      if (r === "invalido") { salirDeFirebase().finally(() => { borrarSesion(); irAEntrar(false); }); return; }
       if (r && r.usuario) {
         const u = r.usuario;
         setCuenta((c) => ({ ...c, nombre: u.nombre || c.nombre, rol: u.rol || c.rol, sucursal: u.sucursal || c.sucursal }));
@@ -10891,7 +10909,7 @@ export default function PhotografInventario() {
       /* "sin-conexion": se sigue con el pase guardado hasta que venza */
     });
     /* a las 12 horas el pase vence: vuelve a la pantalla de Photograf */
-    const t = setTimeout(() => { borrarSesion(); irAEntrar(false); }, Math.max(0, cuenta.exp * 1000 - Date.now()));
+    const t = setTimeout(() => { salirDeFirebase().finally(() => { borrarSesion(); irAEntrar(false); }); }, Math.max(0, cuenta.exp * 1000 - Date.now()));
     return () => { vivo = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cuenta && cuenta.pase]);
@@ -10993,6 +11011,7 @@ export default function PhotografInventario() {
   const prevSyncedRef = useRef(null);
 
   useEffect(() => {
+    if (fb !== "listo") return undefined;
     const unsub = onSnapshot(
       DOC_REF,
       (snap) => {
@@ -11034,7 +11053,7 @@ export default function PhotografInventario() {
       }
     );
     return () => unsub();
-  }, []);
+  }, [fb]);
 
   /* Cada cambio (préstamo, ajuste, transferencia, etc.) se sube a Firestore
      — de ahí se reparte solo a todos los demás celulares conectados.
@@ -11692,6 +11711,18 @@ export default function PhotografInventario() {
         >
           Reintentar
         </button>
+      </div>
+    );
+  }
+
+  if (fb === "sin-conexion") {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", background: "transparent", fontFamily: 'Inter, -apple-system, "Segoe UI", Roboto, sans-serif', padding: 24, textAlign: "center" }}>
+        <GlobalStyles />
+        <img src={LOGO_PHOTOGRAF} alt="Photograf" style={{ width: 48, height: 48 }} />
+        <div style={{ marginTop: 12, fontSize: 15, fontWeight: 700, color: C.ink }}>No se pudo conectar</div>
+        <div style={{ marginTop: 6, fontSize: 13, color: C.muted, maxWidth: 300 }}>Revisa tu internet. La primera vez en este celular hace falta conexión para entrar al inventario.</div>
+        <button onClick={() => window.location.reload()} style={{ marginTop: 16, background: C.ink, color: "#fff", border: "none", borderRadius: 999, padding: "10px 22px", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Reintentar</button>
       </div>
     );
   }

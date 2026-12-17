@@ -12,6 +12,9 @@
    - Sin internet se sigue usando el pase guardado hasta que venza.
    ========================================================================= */
 
+import { signInWithCustomToken, signOut, onAuthStateChanged } from "firebase/auth";
+import { auth } from "./firebase";
+
 export const PORTAL = String(import.meta.env.VITE_PORTAL_URL || "https://photograf-equipo.vercel.app").replace(/\/+$/, "");
 const KEY = "pf_pase_portal";
 
@@ -46,7 +49,7 @@ export function sesionGuardada() {
   const pase = leerGuardado();
   const c = pase ? contenido(pase) : null;
   if (!c || c.exp * 1000 <= Date.now()) { if (pase) borrarSesion(); return null; }
-  return { pase, nombre: c.n || "", rol: c.r || "", sucursal: c.s || "", exp: c.exp };
+  return { pase, id: c.u || "", nombre: c.n || "", rol: c.r || "", sucursal: c.s || "", exp: c.exp };
 }
 
 /* manda a la pantalla de Photograf; "salir" = cerrar sesión para entrar con otra cuenta */
@@ -64,6 +67,26 @@ export async function verificarConPortal(pase) {
     return d && d.ok && d.usuario ? { usuario: d.usuario } : "sin-conexion";
   } catch (e) { return "sin-conexion"; }
 }
+
+/* ---------- permiso de Firebase ----------
+   Firestore solo acepta a quien tenga el permiso que da /api/acceso con el
+   pase de Photograf. Firebase lo recuerda en el celular, así que sin
+   internet se sigue trabajando con la sesión que ya había. */
+export function uidFirebase(id) { return "portal_" + String(id || "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 100); }
+/* la sesión de Firebase que ya hay en este celular (o null) */
+export function sesionFirebase() { return new Promise((res) => { const u = onAuthStateChanged(auth, (x) => { u(); res(x || null); }); }); }
+/* pide el permiso y entra a Firebase → "ok" | "invalido" | "sin-conexion" */
+export async function entrarAFirebase(pase) {
+  try {
+    const r = await fetch("/api/acceso", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pase }), cache: "no-store" });
+    if (r.status === 401) return "invalido";
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.token) return "sin-conexion";
+    await signInWithCustomToken(auth, d.token);
+    return "ok";
+  } catch (e) { return "sin-conexion"; }
+}
+export function salirDeFirebase() { try { return signOut(auth).catch(() => {}); } catch (e) { return Promise.resolve(); } }
 
 export function esDueno(cuenta) { return !!cuenta && cuenta.rol === "dueno"; }
 export function puedeAbrirAdmin(cuenta) { return !!cuenta && (cuenta.rol === "dueno" || cuenta.rol === "gerente"); }

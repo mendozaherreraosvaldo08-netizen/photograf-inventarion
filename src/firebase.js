@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
+import { getAuth } from "firebase/auth";
 import { getMessaging } from "firebase/messaging";
 
 // Configuración real de tu proyecto de Firebase (console.firebase.google.com)
@@ -18,4 +19,6 @@ export const VAPID_KEY = "BKLJWXk-4Pn0qce4lww8QqX64Ktu9U7REvjlSj_roqdlARHcmFwg-b
 
 export const firebaseApp = initializeApp(firebaseConfig);
 export const db = getFirestore(firebaseApp);
+/* sesión de Firebase: la da /api/acceso con el pase de Photograf (las reglas solo aceptan esa) */
+export const auth = getAuth(firebaseApp);
 export const messaging = typeof window !== "undefined" ? getMessaging(firebaseApp) : null;
